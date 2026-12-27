@@ -1,173 +1,269 @@
 <!DOCTYPE html>
-<html lang='fr'><head>
-<meta charset='utf-8'>
-<meta name='viewport' content='width=device-width,initial-scale=1'>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Manhunt</title>
-<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-body{margin:0;font-family:sans-serif}
+:root{--bg:#0e2230;--panel:#163345;--line:#2c5066;--ink:#eef6f8;--mute:#93b0bf;--hunt:#ff6a2b;--hide:#3fd8d0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px Barlow,system-ui,sans-serif}
+h1,h2,.big{font-family:'Barlow Condensed',Impact,sans-serif;margin:0 0 12px}
+h1{font-size:64px;line-height:.9}h2{font-size:32px}
+.screen{display:none;max-width:460px;margin:auto;padding:calc(24px + env(safe-area-inset-top)) 18px 40px}
+.on{display:block}
+input,select,button{font:inherit;width:100%;padding:13px;margin:5px 0;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+button{font-weight:600;cursor:pointer}
+.main{background:var(--hunt);border-color:var(--hunt);color:#1b0b03}
+label{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:4px 0}
+label select{width:45%}label input{width:24px;height:24px;margin:10px 0}
+p{color:var(--mute);line-height:1.4}
+.code{font-size:56px;letter-spacing:6px;text-align:center}
+#players div{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+#game{position:fixed;inset:0;display:none}#game.on{display:block}
 #map{position:absolute;inset:0}
-.dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg)}
-.box{position:absolute;z-index:1000;background:#fff;padding:10px;border-radius:8px;left:10px;top:10px;max-width:290px;max-height:92vh;overflow:auto}
-#bar{position:absolute;z-index:1000;bottom:10px;left:10px;right:10px;display:none;gap:6px;flex-wrap:wrap}
-#hud{position:absolute;z-index:1000;top:10px;right:60px;background:#fff;padding:6px 10px;border-radius:8px;display:none}
-#chat{position:absolute;z-index:1000;bottom:60px;left:10px;right:10px;background:#fffd;padding:8px;border-radius:8px;display:none}
-#log{max-height:20vh;overflow:auto;font-size:14px}
-#toast{position:absolute;z-index:2000;top:60px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:8px 14px;border-radius:8px;display:none}
-button,input,select{font-size:16px;margin:2px 0;padding:6px}
-label{display:block;font-size:14px;margin:3px 0}
+.dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9)}
+#top,#bottom,#chat{position:absolute;left:10px;right:10px;z-index:1000;background:var(--bg);border-radius:14px;padding:10px 14px}
+#top{top:calc(10px + env(safe-area-inset-top));border-top:5px solid var(--hide);display:flex;justify-content:space-between;align-items:center}
+.hunter #top{border-color:var(--hunt)}
+#clock{font-size:36px;margin:0}
+#bottom{bottom:calc(20px + env(safe-area-inset-bottom));display:flex;gap:6px;padding:6px}
+#bottom button{margin:0;padding:11px 4px}
+#chat{bottom:100px;display:none}#log{max-height:25vh;overflow:auto}
+#toast{position:fixed;z-index:3000;top:110px;left:20px;right:20px;background:var(--ink);color:var(--bg);padding:12px;border-radius:10px;font-weight:600;text-align:center;display:none}
 </style></head><body>
-<div id='map'></div>
-<div id='toast'></div>
-<div id='hud'></div>
-<div class='box' id='login'>
-<b>Manhunt</b><br>
-<input id='name' placeholder='Pseudo'><br>
-<input id='room' placeholder='Code de partie'><br>
-<select id='role'><option value='hunter'>Chasseur</option><option value='hider'>Fugitif</option></select><br>
-<label><input type='checkbox' id='o_dark'> Carte sombre (pour moi)</label>
-<details><summary><b>Options (pour celui qui crée)</b></summary>
-<label><input type='checkbox' id='o_zone'> Zone qui rétrécit</label>
-<label>Rayon de départ <select id='o_radius'><option value='500'>500 m</option><option value='1000' selected>1 km</option><option value='3000'>3 km</option><option value='10000'>10 km</option></select></label>
-<label>Radar des fugitifs <select id='o_ping'><option value='30'>30 s</option><option value='60' selected>60 s</option><option value='120'>2 min</option><option value='300'>5 min</option></select></label>
-<label>Avance des fugitifs <select id='o_head'><option value='0'>Aucune</option><option value='5'>5 min</option><option value='10'>10 min</option></select></label>
-<label>Minuteur <select id='o_timer'><option value='0'>Aucun</option><option value='15'>15 min</option><option value='30'>30 min</option><option value='60'>60 min</option><option value='90'>90 min</option></select></label>
-<label><input type='checkbox' id='o_chat'> Chat de groupe</label>
-<label><input type='checkbox' id='o_prox'> Alerte de proximité</label>
-<label><input type='checkbox' id='o_decoy'> Leurre pour les fugitifs</label>
-</details>
-<button onclick='start(true)'>Créer la partie</button>
-<button onclick='start(false)'>Rejoindre</button>
-</div>
-<div id='chat'><div id='log'></div><input id='msg' placeholder='Message' style='width:70%'><button onclick='sendMsg()'>Envoyer</button></div>
-<div id='bar'>
-<button onclick='map.setView([47.2184,-1.5536],13)'>Nantes</button>
-<button onclick='map.setView([46.6,2.4],6)'>France</button>
-<button onclick='if(me.lat)map.setView([me.lat,me.lng],16)'>Moi</button>
-<button onclick='caught()'>Je suis attrapé</button>
-<button id='bChat' style='display:none' onclick="var c=document.getElementById('chat');c.style.display=c.style.display=='block'?'none':'block'">Chat</button>
-<button id='bDecoy' style='display:none' onclick='decoy()'>Leurre</button>
-</div>
-<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
-<script src='https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js'></script>
-<script src='https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js'></script>
+<div id="toast"></div>
+
+<section class="screen on" id="home">
+<h1>MANHUNT</h1><p>Crée une partie ou rejoins tes amis avec leur code.</p>
+<input id="name" placeholder="Ton pseudo" maxlength="14">
+<button class="main" onclick="enter(true)">Créer une partie</button>
+<input id="codeIn" placeholder="Code de la partie" maxlength="5" autocapitalize="characters">
+<button onclick="enter(false)">Rejoindre</button>
+<button onclick="show('settings')">Paramètres</button>
+</section>
+
+<section class="screen" id="lobby">
+<h2>Salon</h2><div class="big code" id="code"></div>
+<button onclick="share()">Inviter des amis</button>
+<div id="players"></div><p id="info"></p>
+<button class="main" id="readyBtn" onclick="ready()">Je suis prêt</button>
+<button id="startBtn" onclick="startGame()">Lancer la partie</button>
+<button onclick="show('settings')">Paramètres</button>
+<button onclick="leave()">Quitter</button>
+</section>
+
+<section class="screen" id="settings">
+<h2>Paramètres</h2>
+<div id="rules"></div><p id="locked"></p>
+<h2>Mon téléphone</h2>
+<label>Carte<select id="s_map"><option value="dark">Nuit</option><option value="plan">Jour</option><option value="sat">Satellite</option></select></label>
+<label>Vibrations<input type="checkbox" id="s_vib" checked></label>
+<button class="main" onclick="closeSettings()">Enregistrer</button>
+</section>
+
+<section class="screen" id="end">
+<h1 id="winner"></h1><div id="results"></div>
+<button class="main" onclick="replay()">Rejouer</button>
+<button onclick="leave()">Quitter</button>
+</section>
+
+<div id="game">
+<div id="map"></div>
+<div id="top"><div><div class="big" id="roleTxt" style="font-size:24px;margin:0"></div><div id="status"></div></div><div class="big" id="clock"></div></div>
+<div id="chat"><div id="log"></div><input id="msg" placeholder="Message"><button onclick="sendMsg()">Envoyer</button></div>
+<div id="bottom">
+<button onclick="center()">Moi</button>
+<button onclick="map.setView([47.2184,-1.5536],13)">Nantes</button>
+<button onclick="map.setView([46.6,2.4],6)">France</button>
+<button id="bChat" onclick="toggleChat()">Chat</button>
+<button id="bDecoy" onclick="decoy()">Leurre</button>
+<button id="bCaught" onclick="caught()">Attrapé</button>
+</div></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
 <script>
-firebase.initializeApp({
- projectId:'manhunt-81821',
- databaseURL:'https://manhunt-81821-default-rtdb.europe-west1.firebasedatabase.app'
-});
-const db=firebase.database();
-const $=i=>document.getElementById(i);
-const map=L.map('map').setView([47.2184,-1.5536],13);
-const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19});
-L.control.layers({Plan:osm,Satellite:sat}).addTo(map);
+firebase.initializeApp({projectId:'manhunt-81821',databaseURL:'https://manhunt-81821-default-rtdb.europe-west1.firebasedatabase.app'});
+const db=firebase.database(),$=i=>document.getElementById(i);
+const RULES=[
+['start','Lancement','chef',[['chef','Par le chef'],['auto','Quand tous sont prêts']]],
+['hunters','Chasseurs (tirés au sort)',1,[[1,'1'],[2,'2'],[3,'3'],[4,'4']]],
+['time','Durée',30,[[15,'15 min'],[30,'30 min'],[60,'1 h'],[120,'2 h']]],
+['head','Avance des fugitifs',3,[[1,'1 min'],[3,'3 min'],[5,'5 min'],[10,'10 min']]],
+['ping','Radar',60,[[15,'15 s'],[30,'30 s'],[60,'1 min'],[180,'3 min']]],
+['dist','Capture automatique',20,[[0,'Non'],[10,'10 m'],[20,'20 m'],[35,'35 m']]],
+['zone','Zone de jeu',1000,[[0,'Sans limite'],[500,'500 m'],[1000,'1 km'],[3000,'3 km'],[10000,'10 km']]],
+['shrink','Zone qui rétrécit',false],['out','Éliminé après 30 s hors zone',false],
+['prox','Alerte chasseur proche',false],['decoy','Leurre (une fois)',false],['chat','Chat',false]];
+let uid=localStorage.mhId||(localStorage.mhId=Math.random().toString(36).slice(2,10));
+let ref,code,room={},pos=null,watch,offset=0,lastPing=0,outSince=0,usedDecoy=false,warned=0,layers=[],zoneL,centered=false,view='home';
+let cfg={};RULES.forEach(r=>cfg[r[0]]=r[2]);
+db.ref('.info/serverTimeOffset').on('value',s=>offset=s.val()||0);
+const now=()=>Date.now()+offset;
+const players=()=>room.players||{};
+const me=()=>players()[uid]||{};
+const host=()=>players()[room.host]?room.host:Object.keys(players()).sort((a,b)=>players()[a].at-players()[b].at)[0];
+const esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
 
-const id=Math.random().toString(36).slice(2,9);
-let me={id:id,caught:false},role,root,creating=false,pending=null,lastSent=0,players={},markers={},zoneC=null,ended=false,decoyUsed=false,lastWarn=0,joined=Date.now();
-let cfg={zone:false,radius:1000,ping:60,head:0,timer:0,chat:false,prox:false,decoy:false,start:Date.now(),center:null};
+const map=L.map('map',{zoomControl:false}).setView([47.2184,-1.5536],13);
+const plan=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
+const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'© Esri'});
+function style(){const v=$('s_map').value;map.removeLayer(plan);map.removeLayer(sat);(v==='sat'?sat:plan).addTo(map);$('game').classList.toggle('dark',v==='dark')}
+$('s_map').value=localStorage.mhMap||'dark';$('s_vib').checked=localStorage.mhVib!=='0';$('name').value=localStorage.mhName||'';
+$('codeIn').value=new URLSearchParams(location.search).get('p')||'';style();
 
-function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',5000)}
-function buzz(){if(navigator.vibrate)navigator.vibrate([300,100,300])}
-
-function start(create){
- me.name=$('name').value||'Anonyme';
- role=$('role').value;me.role=role;
- const room=($('room').value||'partie1').trim().toLowerCase().replace(/[.#$\[\]\/]/g,'');
- root=db.ref('rooms/'+room);
- if($('o_dark').checked)document.body.classList.add('dark');
- creating=create;
- if(create)pending={zone:$('o_zone').checked,radius:+$('o_radius').value,ping:+$('o_ping').value,head:+$('o_head').value,timer:+$('o_timer').value,chat:$('o_chat').checked,prox:$('o_prox').checked,decoy:$('o_decoy').checked};
- $('login').style.display='none';$('bar').style.display='flex';$('hud').style.display='block';
- root.child('cfg').on('value',s=>{if(s.val()){cfg=s.val();applyCfg()}});
- root.child('players').on('value',s=>{players=s.val()||{};if(me.lat!=null)players[id]=me;draw()});
- root.child('chat').limitToLast(30).on('child_added',s=>{
-  const p=s.val();
-  const d=document.createElement('div');d.textContent=p.name+' : '+p.text;$('log').appendChild(d);$('log').scrollTop=1e9;
-  if(p.id!==id&&p.ts>joined)toast(p.name+' : '+p.text);
- });
- root.child('players').child(id).onDisconnect().remove();
- navigator.geolocation.watchPosition(p=>{
-  me.lat=p.coords.latitude;me.lng=p.coords.longitude;me.t=Date.now();
-  players[id]=me;
-  if(creating){creating=false;const c=Object.assign({},pending,{start:Date.now(),center:[me.lat,me.lng]});root.child('cfg').set(c);cfg=c;applyCfg()}
-  draw();
- },()=>alert('Active la localisation'),{enableHighAccuracy:true});
- setInterval(tick,1000);
+function show(v){
+ if(v==='settings')renderRules();else view=v;
+ ['home','lobby','settings','end','game'].forEach(i=>$(i).classList.toggle('on',i===v));
+ if(v==='game')setTimeout(()=>map.invalidateSize(),50);
+}
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(e.t);e.t=setTimeout(()=>e.style.display='none',4000)}
+function buzz(){if($('s_vib').checked&&navigator.vibrate)navigator.vibrate([300,100,300])}
+function renderRules(){
+ const can=!ref||(host()===uid&&room.state==='lobby'),c=room.cfg||cfg;
+ $('rules').innerHTML=RULES.map(([k,n,d,o])=>'<label>'+n+(o?'<select id="r_'+k+'">'+o.map(x=>'<option value="'+x[0]+'"'+(c[k]==x[0]?' selected':'')+'>'+x[1]+'</option>').join('')+'</select>':'<input type="checkbox" id="r_'+k+'"'+(c[k]?' checked':'')+'>')+'</label>').join('');
+ $('rules').querySelectorAll('select,input').forEach(e=>e.disabled=!can);
+ $('locked').textContent=can?'':'Seul le chef peut changer les règles, avant le départ.';
+}
+function closeSettings(){
+ const can=!ref||(host()===uid&&room.state==='lobby');
+ if(can){RULES.forEach(([k,n,d,o])=>{const e=$('r_'+k);cfg[k]=o?(isNaN(e.value)?e.value:+e.value):e.checked});if(ref)ref.child('cfg').set(cfg)}
+ localStorage.mhMap=$('s_map').value;localStorage.mhVib=$('s_vib').checked?'1':'0';style();show(view);
 }
 
-function applyCfg(){
- $('bChat').style.display=cfg.chat?'block':'none';
- $('bDecoy').style.display=(cfg.decoy&&role==='hider'&&!decoyUsed)?'block':'none';
- if(cfg.zone&&cfg.center&&!zoneC)zoneC=L.circle(cfg.center,{radius:cfg.radius,color:'orange',fillOpacity:.05}).addTo(map);
+async function enter(create){
+ const name=$('name').value.trim();if(!name)return toast('Choisis un pseudo');
+ localStorage.mhName=name;
+ code=create?Math.random().toString(36).slice(2,7).toUpperCase():$('codeIn').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
+ if(!code)return toast('Entre un code');
+ const r=db.ref('games/'+code);
+ try{
+  const s=(await r.get()).val();
+  if(!create&&!s)return toast('Aucune partie avec ce code');
+  if(s&&s.state!=='lobby'&&!s.players[uid])return toast('La partie a déjà commencé');
+  if(create)await r.set({state:'lobby',host:uid,cfg});
+  if(!s||!s.players||!s.players[uid])await r.child('players/'+uid).set({name,at:now(),ready:false});
+ }catch(e){return toast('Base de données inaccessible : vérifie les règles Firebase')}
+ ref=r;ref.on('value',s=>{room=s.val()||{};update()});
+ watch=navigator.geolocation.watchPosition(p=>{pos={ll:[p.coords.latitude,p.coords.longitude],acc:p.coords.accuracy}},()=>toast('Active la localisation'),{enableHighAccuracy:true});
+ if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});
 }
+function leave(){
+ if(ref){ref.off();ref.child('players/'+uid).remove()}
+ navigator.geolocation.clearWatch(watch);ref=null;room={};show('home');
+}
+function share(){
+ const url=location.origin+location.pathname+'?p='+code;
+ if(navigator.share)navigator.share({title:'Manhunt',url}).catch(()=>{});
+ else navigator.clipboard.writeText(url).then(()=>toast('Lien copié'));
+}
+function ready(){ref.child('players/'+uid+'/ready').set(!me().ready)}
 
-function send(){
- if(me.lat==null)return;
- if(role==='hider'&&Date.now()<cfg.start+cfg.head*60000)return;
- root.child('players').child(id).set(me);
+function startGame(){
+ const ids=Object.keys(players()),c=room.cfg;
+ if(ids.length<2)return toast('Il faut au moins 2 joueurs');
+ if(!pos)return toast('Position en cours de recherche');
+ const mix=ids.slice().sort(()=>Math.random()-.5),n=Math.min(c.hunters,ids.length-1),up={state:'play',start:now(),center:pos.ll,chat:null};
+ mix.forEach((k,i)=>{up['players/'+k+'/role']=i<n?'hunter':'hider';['out','ll','t','fake'].forEach(f=>up['players/'+k+'/'+f]=null)});
+ ref.update(up);
+}
+function finish(w){ref.child('state').transaction(s=>s==='play'?'end':s);ref.child('winner').set(w)}
+function replay(){const up={state:'lobby',winner:null};Object.keys(players()).forEach(k=>up['players/'+k+'/ready']=false);ref.update(up)}
+function caught(auto){
+ if(me().role!=='hider'||(!auto&&!confirm('Tu confirmes avoir été attrapé ?')))return;
+ ref.child('players/'+uid).update({role:'hunter',out:now()-room.start,fake:null});
+ toast('Attrapé ! Tu deviens chasseur');buzz();
+}
+function decoy(){
+ if(usedDecoy||!pos)return;
+ const a=Math.random()*6.28;usedDecoy=true;
+ ref.child('players/'+uid+'/fake').set({ll:[pos.ll[0]+Math.sin(a)*.003,pos.ll[1]+Math.cos(a)*.004],t:now()});
+ toast('Leurre envoyé');
+}
+function toggleChat(){const c=$('chat');c.style.display=c.style.display==='block'?'none':'block'}
+function sendMsg(){const t=$('msg').value.trim();if(t)ref.child('chat').push(me().name+' : '+t);$('msg').value=''}
+function center(){if(pos)map.setView(pos.ll,17);else toast('Position en cours de recherche')}
+
+let lastState,lastMsgs=0;
+function update(){
+ const st=room.state;if(!st)return;
+ if(st!==lastState){
+  lastState=st;
+  if(st==='play'){usedDecoy=false;lastPing=0;outSince=0;centered=false;lastMsgs=0}
+  show(st==='lobby'?'lobby':st==='play'?'game':'end');
+ }
+ const list=Object.entries(players());
+ if(st==='lobby'){
+  const c=room.cfg,isHost=host()===uid;
+  $('code').textContent=code;
+  $('players').innerHTML=list.map(([k,p])=>'<div><span>'+esc(p.name)+(k===host()?' (chef)':'')+'</span><span>'+(p.ready?'Prêt':'En attente')+'</span></div>').join('');
+  $('info').textContent=c.time+' min, '+c.hunters+' chasseur(s). '+(c.start==='auto'?'Départ automatique quand tous sont prêts.':'Le chef lance la partie.');
+  $('readyBtn').textContent=me().ready?'Je ne suis plus prêt':'Je suis prêt';
+  $('startBtn').style.display=isHost&&c.start==='chef'?'block':'none';
+ }
+ if(st==='end'){
+  $('winner').textContent=room.winner==='hiders'?'Les fugitifs gagnent':'Les chasseurs gagnent';
+  $('results').innerHTML=list.map(([k,p])=>'<p>'+esc(p.name)+' : '+(p.out!=null?'attrapé après '+Math.floor(p.out/60000)+' min':p.role==='hider'?'jamais attrapé':'chasseur')+'</p>').join('');
+ }
+ const msgs=Object.values(room.chat||{});
+ $('log').innerHTML=msgs.map(m=>'<div>'+esc(m)+'</div>').join('');
+ if(msgs.length>lastMsgs&&st==='play')toast(msgs[msgs.length-1]);
+ lastMsgs=msgs.length;
 }
 
 function tick(){
- const now=Date.now();
- if(me.lat!=null&&now-lastSent>=(role==='hider'?cfg.ping*1000:5000)){lastSent=now;send()}
- let txt='';
- if(cfg.timer>0){
-  const left=cfg.start+cfg.timer*60000-now;
-  if(left<=0&&!ended){ended=true;alert('Temps écoulé ! Les fugitifs encore libres gagnent.')}
-  const s=Math.max(0,Math.floor(left/1000));
-  txt+='Temps '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' · ';
+ if(!ref)return;
+ const c=room.cfg,list=Object.entries(players());
+ if(room.state==='lobby'){
+  if(c.start==='auto'&&host()===uid&&list.length>1&&list.every(([k,p])=>p.ready)&&pos)startGame();
+  return;
  }
- if(role==='hider'&&now<cfg.start+cfg.head*60000)txt+='Avance '+Math.ceil((cfg.start+cfg.head*60000-now)/1000)+' s · ';
- let n=0;
- for(const k in players){const p=players[k];if(p.role==='hider'&&!p.caught&&!p.decoy&&now-p.t<1200000)n++}
- txt+='Fugitifs libres : '+n;
- $('hud').textContent=txt;
- if(cfg.zone&&cfg.center&&zoneC){
-  const dur=(cfg.timer||60)*60000;
-  const r=cfg.radius*(1-0.7*Math.min(1,(now-cfg.start)/dur));
-  zoneC.setRadius(r);
-  if(me.lat!=null&&map.distance([me.lat,me.lng],cfg.center)>r&&now-lastWarn>10000){lastWarn=now;toast('Tu es hors de la zone !');buzz()}
- }
- if(cfg.prox&&role==='hider'&&me.lat!=null&&now-lastWarn>8000){
-  for(const k in players){const p=players[k];
-   if(p.role==='hunter'&&k!==id&&now-p.t<30000){const d=map.distance([me.lat,me.lng],[p.lat,p.lng]);
-    if(d<150){lastWarn=now;toast('Un chasseur est à '+Math.round(d)+' m');buzz();break}}}
- }
-}
-
-function caught(){me.caught=true;me.role='hunter';role='hunter';$('bDecoy').style.display='none';lastSent=0;send();draw()}
-
-function decoy(){
- if(decoyUsed||me.lat==null)return toast('Leurre indisponible');
- decoyUsed=true;
- const a=Math.random()*6.28,d=300;
- const f={id:'x'+id,decoy:true,name:me.name,role:'hider',caught:false,t:Date.now()+600000,
-  lat:me.lat+Math.sin(a)*d/111000,lng:me.lng+Math.cos(a)*d/(111000*Math.cos(me.lat*Math.PI/180))};
- root.child('players').child('x'+id).set(f);
- root.child('players').child('x'+id).onDisconnect().remove();
- toast('Leurre envoyé');$('bDecoy').style.display='none';
-}
-
-function sendMsg(){
- const t=$('msg').value.trim();if(!t)return;
- root.child('chat').push({id:id,name:me.name,text:t,ts:Date.now()});
- $('msg').value='';
-}
-
-function draw(){
- Object.values(markers).forEach(m=>map.removeLayer(m));
- markers={};
- const now=Date.now();
- for(const k in players){
-  const p=players[k];
-  if(!p||p.lat==null)continue;
-  if(now-p.t>1200000)continue;
-  const mine=k===id;
-  if(role==='hider'&&p.role==='hider'&&!mine)continue;
-  const color=mine?'blue':(p.role==='hunter'?'red':'green');
-  markers[k]=L.circleMarker([p.lat,p.lng],{radius:10,color:color,fillOpacity:.8})
-   .bindTooltip(p.name+(p.caught?' (attrapé)':''),{permanent:true}).addTo(map);
+ if(room.state!=='play')return;
+ const t=now(),gone=t-room.start,head=c.head*60000,left=head+c.time*60000-gone,hunting=gone>=head,p=me(),mine=ref.child('players/'+uid);
+ if(!p.role)return;
+ const hunter=p.role==='hunter';
+ $('game').classList.toggle('hunter',hunter);
+ $('roleTxt').textContent=hunter?'Chasseur':'Fugitif';
+ const s=Math.max(0,Math.floor((hunting?left:head-gone)/1000));
+ $('clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+ const free=list.filter(([k,q])=>q.role==='hider').length;
+ $('status').textContent=hunting?free+' fugitif(s) libre(s)':hunter?'Attends, ils se cachent':'Cours te cacher';
+ $('bCaught').style.display=!hunter&&hunting?'block':'none';
+ $('bDecoy').style.display=!hunter&&c.decoy&&!usedDecoy?'block':'none';
+ $('bChat').style.display=c.chat?'block':'none';
+ if(!free)return finish('hunters');
+ if(left<=0)return finish('hiders');
+ if(pos&&t-lastPing>=(hunter?3000:c.ping*1000)&&(hunter||hunting)){lastPing=t;mine.update({ll:pos.ll,t})}
+ let radius=c.zone;
+ if(c.zone&&c.shrink)radius*=1-.7*Math.max(0,Math.min(1,(gone-head)/(c.time*60000)));
+ if(zoneL)map.removeLayer(zoneL);
+ if(radius)zoneL=L.circle(room.center,{radius,color:'#ffc83d',fill:false,weight:3}).addTo(map);
+ layers.forEach(l=>map.removeLayer(l));layers=[];
+ const dot=(ll,color,label)=>layers.push(L.circleMarker(ll,{radius:10,color:'#fff',weight:2,fillColor:color,fillOpacity:1}).bindTooltip(esc(label),{permanent:true}).addTo(map));
+ let near=Infinity;
+ list.forEach(([k,q])=>{
+  if(k===uid)return;
+  if(q.role==='hunter'&&q.ll&&t-q.t<20000){dot(q.ll,'#ff6a2b',q.name);if(pos)near=Math.min(near,map.distance(pos.ll,q.ll))}
+  if(hunter&&q.role==='hider'){
+   if(q.ll)dot(q.ll,'#3fd8d0',q.name+' ('+Math.round((t-q.t)/1000)+' s)');
+   if(q.fake&&t-q.fake.t<c.ping*2000)dot(q.fake.ll,'#3fd8d0',q.name);
+  }
+ });
+ if(!pos)return;
+ dot(pos.ll,'#2b7bff','Moi');
+ if(!centered){centered=true;center()}
+ if(!hunter&&hunting){
+  if(c.dist&&near<=c.dist&&pos.acc<30)caught(true);
+  else if(c.prox&&near<150&&t-warned>15000){warned=t;toast('Un chasseur est proche !');buzz()}
+  if(radius&&map.distance(pos.ll,room.center)>radius){
+   if(!outSince)outSince=t;
+   if(t-warned>8000){warned=t;toast('Tu es hors de la zone !');buzz()}
+   if(c.out&&t-outSince>30000)caught(true);
+  }else outSince=0;
  }
 }
+setInterval(tick,1000);
 </script></body></html>
