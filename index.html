@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang='fr'><head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Manhunt</title>
+<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>
+<style>
+body{margin:0;font-family:sans-serif}
+#map{position:absolute;inset:0}
+.dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg)}
+.box{position:absolute;z-index:1000;background:#fff;padding:10px;border-radius:8px;left:10px;top:10px;max-width:290px;max-height:92vh;overflow:auto}
+#bar{position:absolute;z-index:1000;bottom:10px;left:10px;right:10px;display:none;gap:6px;flex-wrap:wrap}
+#hud{position:absolute;z-index:1000;top:10px;right:60px;background:#fff;padding:6px 10px;border-radius:8px;display:none}
+#chat{position:absolute;z-index:1000;bottom:60px;left:10px;right:10px;background:#fffd;padding:8px;border-radius:8px;display:none}
+#log{max-height:20vh;overflow:auto;font-size:14px}
+#toast{position:absolute;z-index:2000;top:60px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:8px 14px;border-radius:8px;display:none}
+button,input,select{font-size:16px;margin:2px 0;padding:6px}
+label{display:block;font-size:14px;margin:3px 0}
+</style></head><body>
+<div id='map'></div>
+<div id='toast'></div>
+<div id='hud'></div>
+<div class='box' id='login'>
+<b>Manhunt</b><br>
+<input id='name' placeholder='Pseudo'><br>
+<input id='room' placeholder='Code de partie'><br>
+<select id='role'><option value='hunter'>Chasseur</option><option value='hider'>Fugitif</option></select><br>
+<label><input type='checkbox' id='o_dark'> Carte sombre (pour moi)</label>
+<details><summary><b>Options (pour celui qui crée)</b></summary>
+<label><input type='checkbox' id='o_zone'> Zone qui rétrécit</label>
+<label>Rayon de départ <select id='o_radius'><option value='500'>500 m</option><option value='1000' selected>1 km</option><option value='3000'>3 km</option><option value='10000'>10 km</option></select></label>
+<label>Radar des fugitifs <select id='o_ping'><option value='30'>30 s</option><option value='60' selected>60 s</option><option value='120'>2 min</option><option value='300'>5 min</option></select></label>
+<label>Avance des fugitifs <select id='o_head'><option value='0'>Aucune</option><option value='5'>5 min</option><option value='10'>10 min</option></select></label>
+<label>Minuteur <select id='o_timer'><option value='0'>Aucun</option><option value='15'>15 min</option><option value='30'>30 min</option><option value='60'>60 min</option><option value='90'>90 min</option></select></label>
+<label><input type='checkbox' id='o_chat'> Chat de groupe</label>
+<label><input type='checkbox' id='o_prox'> Alerte de proximité</label>
+<label><input type='checkbox' id='o_decoy'> Leurre pour les fugitifs</label>
+</details>
+<button onclick='start(true)'>Créer la partie</button>
+<button onclick='start(false)'>Rejoindre</button>
+</div>
+<div id='chat'><div id='log'></div><input id='msg' placeholder='Message' style='width:70%'><button onclick='sendMsg()'>Envoyer</button></div>
+<div id='bar'>
+<button onclick='map.setView([47.2184,-1.5536],13)'>Nantes</button>
+<button onclick='map.setView([46.6,2.4],6)'>France</button>
+<button onclick='if(me.lat)map.setView([me.lat,me.lng],16)'>Moi</button>
+<button onclick='caught()'>Je suis attrapé</button>
+<button id='bChat' style='display:none' onclick="var c=document.getElementById('chat');c.style.display=c.style.display=='block'?'none':'block'">Chat</button>
+<button id='bDecoy' style='display:none' onclick='decoy()'>Leurre</button>
+</div>
+<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>
+<script src='https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js'></script>
+<script src='https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js'></script>
+<script>
+firebase.initializeApp({
+ projectId:'manhunt-81821',
+ databaseURL:'https://manhunt-81821-default-rtdb.europe-west1.firebasedatabase.app'
+});
+const db=firebase.database();
+const $=i=>document.getElementById(i);
+const map=L.map('map').setView([47.2184,-1.5536],13);
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19});
+L.control.layers({Plan:osm,Satellite:sat}).addTo(map);
+
+const id=Math.random().toString(36).slice(2,9);
+let me={id:id,caught:false},role,root,creating=false,pending=null,lastSent=0,players={},markers={},zoneC=null,ended=false,decoyUsed=false,lastWarn=0,joined=Date.now();
+let cfg={zone:false,radius:1000,ping:60,head:0,timer:0,chat:false,prox:false,decoy:false,start:Date.now(),center:null};
+
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',5000)}
+function buzz(){if(navigator.vibrate)navigator.vibrate([300,100,300])}
+
+function start(create){
+ me.name=$('name').value||'Anonyme';
+ role=$('role').value;me.role=role;
+ const room=($('room').value||'partie1').trim().toLowerCase().replace(/[.#$\[\]\/]/g,'');
+ root=db.ref('rooms/'+room);
+ if($('o_dark').checked)document.body.classList.add('dark');
+ creating=create;
+ if(create)pending={zone:$('o_zone').checked,radius:+$('o_radius').value,ping:+$('o_ping').value,head:+$('o_head').value,timer:+$('o_timer').value,chat:$('o_chat').checked,prox:$('o_prox').checked,decoy:$('o_decoy').checked};
+ $('login').style.display='none';$('bar').style.display='flex';$('hud').style.display='block';
+ root.child('cfg').on('value',s=>{if(s.val()){cfg=s.val();applyCfg()}});
+ root.child('players').on('value',s=>{players=s.val()||{};if(me.lat!=null)players[id]=me;draw()});
+ root.child('chat').limitToLast(30).on('child_added',s=>{
+  const p=s.val();
+  const d=document.createElement('div');d.textContent=p.name+' : '+p.text;$('log').appendChild(d);$('log').scrollTop=1e9;
+  if(p.id!==id&&p.ts>joined)toast(p.name+' : '+p.text);
+ });
+ root.child('players').child(id).onDisconnect().remove();
+ navigator.geolocation.watchPosition(p=>{
+  me.lat=p.coords.latitude;me.lng=p.coords.longitude;me.t=Date.now();
+  players[id]=me;
+  if(creating){creating=false;const c=Object.assign({},pending,{start:Date.now(),center:[me.lat,me.lng]});root.child('cfg').set(c);cfg=c;applyCfg()}
+  draw();
+ },()=>alert('Active la localisation'),{enableHighAccuracy:true});
+ setInterval(tick,1000);
+}
+
+function applyCfg(){
+ $('bChat').style.display=cfg.chat?'block':'none';
+ $('bDecoy').style.display=(cfg.decoy&&role==='hider'&&!decoyUsed)?'block':'none';
+ if(cfg.zone&&cfg.center&&!zoneC)zoneC=L.circle(cfg.center,{radius:cfg.radius,color:'orange',fillOpacity:.05}).addTo(map);
+}
+
+function send(){
+ if(me.lat==null)return;
+ if(role==='hider'&&Date.now()<cfg.start+cfg.head*60000)return;
+ root.child('players').child(id).set(me);
+}
+
+function tick(){
+ const now=Date.now();
+ if(me.lat!=null&&now-lastSent>=(role==='hider'?cfg.ping*1000:5000)){lastSent=now;send()}
+ let txt='';
+ if(cfg.timer>0){
+  const left=cfg.start+cfg.timer*60000-now;
+  if(left<=0&&!ended){ended=true;alert('Temps écoulé ! Les fugitifs encore libres gagnent.')}
+  const s=Math.max(0,Math.floor(left/1000));
+  txt+='Temps '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' · ';
+ }
+ if(role==='hider'&&now<cfg.start+cfg.head*60000)txt+='Avance '+Math.ceil((cfg.start+cfg.head*60000-now)/1000)+' s · ';
+ let n=0;
+ for(const k in players){const p=players[k];if(p.role==='hider'&&!p.caught&&!p.decoy&&now-p.t<1200000)n++}
+ txt+='Fugitifs libres : '+n;
+ $('hud').textContent=txt;
+ if(cfg.zone&&cfg.center&&zoneC){
+  const dur=(cfg.timer||60)*60000;
+  const r=cfg.radius*(1-0.7*Math.min(1,(now-cfg.start)/dur));
+  zoneC.setRadius(r);
+  if(me.lat!=null&&map.distance([me.lat,me.lng],cfg.center)>r&&now-lastWarn>10000){lastWarn=now;toast('Tu es hors de la zone !');buzz()}
+ }
+ if(cfg.prox&&role==='hider'&&me.lat!=null&&now-lastWarn>8000){
+  for(const k in players){const p=players[k];
+   if(p.role==='hunter'&&k!==id&&now-p.t<30000){const d=map.distance([me.lat,me.lng],[p.lat,p.lng]);
+    if(d<150){lastWarn=now;toast('Un chasseur est à '+Math.round(d)+' m');buzz();break}}}
+ }
+}
+
+function caught(){me.caught=true;me.role='hunter';role='hunter';$('bDecoy').style.display='none';lastSent=0;send();draw()}
+
+function decoy(){
+ if(decoyUsed||me.lat==null)return toast('Leurre indisponible');
+ decoyUsed=true;
+ const a=Math.random()*6.28,d=300;
+ const f={id:'x'+id,decoy:true,name:me.name,role:'hider',caught:false,t:Date.now()+600000,
+  lat:me.lat+Math.sin(a)*d/111000,lng:me.lng+Math.cos(a)*d/(111000*Math.cos(me.lat*Math.PI/180))};
+ root.child('players').child('x'+id).set(f);
+ root.child('players').child('x'+id).onDisconnect().remove();
+ toast('Leurre envoyé');$('bDecoy').style.display='none';
+}
+
+function sendMsg(){
+ const t=$('msg').value.trim();if(!t)return;
+ root.child('chat').push({id:id,name:me.name,text:t,ts:Date.now()});
+ $('msg').value='';
+}
+
+function draw(){
+ Object.values(markers).forEach(m=>map.removeLayer(m));
+ markers={};
+ const now=Date.now();
+ for(const k in players){
+  const p=players[k];
+  if(!p||p.lat==null)continue;
+  if(now-p.t>1200000)continue;
+  const mine=k===id;
+  if(role==='hider'&&p.role==='hider'&&!mine)continue;
+  const color=mine?'blue':(p.role==='hunter'?'red':'green');
+  markers[k]=L.circleMarker([p.lat,p.lng],{radius:10,color:color,fillOpacity:.8})
+   .bindTooltip(p.name+(p.caught?' (attrapé)':''),{permanent:true}).addTo(map);
+ }
+}
+</script></body></html>
