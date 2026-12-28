@@ -18,6 +18,7 @@ button{font-weight:600;cursor:pointer}
 .main{background:var(--hunt);border-color:var(--hunt);color:#1b0b03}
 label{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:4px 0}
 label select{width:45%}label input{width:24px;height:24px;margin:10px 0}
+summary{padding:14px 0;font-weight:600;color:var(--hide)}
 p{color:var(--mute);line-height:1.4}
 .code{font-size:56px;letter-spacing:6px;text-align:center}
 #players div{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -80,6 +81,8 @@ p{color:var(--mute);line-height:1.4}
 <button onclick="map.setView([47.2184,-1.5536],13)">Nantes</button>
 <button onclick="map.setView([46.6,2.4],6)">France</button>
 <button id="bChat" onclick="toggleChat()">Chat</button>
+<button id="bPower" onclick="power()"></button>
+<button id="bTraitor" onclick="betray()">Trahir</button>
 <button id="bDecoy" onclick="decoy()">Leurre</button>
 <button id="bCaught" onclick="caught()">Attrapé</button>
 </div></div>
@@ -101,7 +104,16 @@ const RULES=[
 ['zone','Zone de jeu',1000,[[0,'Sans limite'],[500,'500 m'],[1000,'1 km'],[3000,'3 km'],[10000,'10 km']]],
 ['shrink','Rétrécissement de la zone',0,[[0,'Non'],[5,'En 5 min'],[10,'En 10 min'],[15,'En 15 min'],[30,'En 30 min'],[60,'En 1 h'],[-1,'Toute la partie']]],
 ['mates','Fugitifs visibles entre eux',false],['out','Éliminé après 30 s hors zone',false],
-['prox','Alerte chasseur proche',false],['decoy','Leurre (une fois)',false],['chat','Chat',false]];
+['prox','Alerte chasseur proche',false],['chat','Chat',false],
+['_','Bonus'],
+['decoy','Leurre',0,[[0,'Non'],[150,'à 150 m'],[300,'à 300 m'],[600,'à 600 m']]],
+['invis','Invisibilité (saute un radar)',0,[[0,'Non'],[1,'1 fois'],[2,'2 fois'],[3,'3 fois']]],
+['sonar','Sonar des chasseurs',0,[[0,'Non'],[1,'1 fois'],[2,'2 fois'],[3,'3 fois']]],
+['final','Radar final (3x plus rapide)',0,[[0,'Non'],[2,'2 dernières min'],[5,'5 dernières min'],[10,'10 dernières min']]],
+['beacons','Balises bonus',0,[[0,'Non'],[2,'2'],[4,'4'],[6,'6']]],
+['missions','Missions des fugitifs',0,[[0,'Non'],[2,'2 lieux'],[3,'3 lieux'],[5,'5 lieux']]],
+['traitor','Traître secret',false],['infect','Infection (1 seul chasseur au départ)',false],
+['move','Zone mouvante',false],['board','Palmarès',false]];
 let uid=localStorage.mhId||(localStorage.mhId=Math.random().toString(36).slice(2,10));
 let ref,code,room={},pos=null,watch,offset=0,lastPing=0,outSince=0,usedDecoy=false,warned=0,layers=[],zoneL,centered=false,view='home';
 let cfg={};RULES.forEach(r=>cfg[r[0]]=r[2]);
@@ -119,7 +131,7 @@ function style(){const v=$('s_map').value;map.removeLayer(plan);map.removeLayer(
 $('s_map').value=localStorage.mhMap||'dark';$('s_vib').checked=localStorage.mhVib!=='0';$('name').value=localStorage.mhName||'';
 $('codeIn').value=new URLSearchParams(location.search).get('p')||'';style();
 
-let heading=null,hasCompass=false,follow=false,self,lastSlot=-1;
+let skip=false,lastSonar=0,nearId=null,heading=null,hasCompass=false,follow=false,self,lastSlot=-1;
 function arrow(){
  const e=document.querySelector('.arrow');
  if(e)e.style.transform='rotate('+((heading||0)+(map.getBearing?map.getBearing():0))+'deg)';
@@ -152,13 +164,13 @@ function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';cle
 function buzz(){if($('s_vib').checked&&navigator.vibrate)navigator.vibrate([300,100,300])}
 function renderRules(){
  const can=!ref||(host()===uid&&room.state==='lobby'),c=room.cfg||cfg;
- $('rules').innerHTML=RULES.map(([k,n,d,o])=>'<label>'+n+(o?'<select id="r_'+k+'">'+o.map(x=>'<option value="'+x[0]+'"'+(c[k]==x[0]?' selected':'')+'>'+x[1]+'</option>').join('')+'</select>':'<input type="checkbox" id="r_'+k+'"'+(c[k]?' checked':'')+'>')+'</label>').join('');
+ $('rules').innerHTML=RULES.map(([k,n,d,o])=>k==='_'?'<details><summary>'+n+'</summary>':'<label>'+n+(o?'<select id="r_'+k+'">'+o.map(x=>'<option value="'+x[0]+'"'+(c[k]==x[0]?' selected':'')+'>'+x[1]+'</option>').join('')+'</select>':'<input type="checkbox" id="r_'+k+'"'+(c[k]?' checked':'')+'>')+'</label>').join('')+'</details>';
  $('rules').querySelectorAll('select,input').forEach(e=>e.disabled=!can);
  $('locked').textContent=can?'':'Seul le chef peut changer les règles, avant le départ.';
 }
 function closeSettings(){
  const can=!ref||(host()===uid&&room.state==='lobby');
- if(can){RULES.forEach(([k,n,d,o])=>{const e=$('r_'+k);cfg[k]=o?(isNaN(e.value)?e.value:+e.value):e.checked});if(ref)ref.child('cfg').set(cfg)}
+ if(can){RULES.filter(x=>x[0]!=='_').forEach(([k,n,d,o])=>{const e=$('r_'+k);cfg[k]=o?(isNaN(e.value)?e.value:+e.value):e.checked});if(ref)ref.child('cfg').set(cfg)}
  localStorage.mhMap=$('s_map').value;localStorage.mhVib=$('s_vib').checked?'1':'0';style();show(view);
 }
 
@@ -195,22 +207,53 @@ function startGame(){
  const ids=Object.keys(players()),c=room.cfg;
  if(ids.length<2)return toast('Il faut au moins 2 joueurs');
  if(!pos)return toast('Position en cours de recherche');
- const mix=ids.slice().sort(()=>Math.random()-.5),n=Math.min(c.hunters,ids.length-1),up={state:'play',start:now(),center:pos.ll,chat:null};
- mix.forEach((k,i)=>{up['players/'+k+'/role']=i<n?'hunter':'hider';['out','ll','t','fake','team'].forEach(f=>up['players/'+k+'/'+f]=null)});
+ const mix=ids.slice().sort(()=>Math.random()-.5),n=Math.min(c.infect?1:c.hunters,ids.length-1),up={state:'play',start:now(),center:pos.ll,chat:null};
+ mix.forEach((k,i)=>{up['players/'+k+'/role']=i<n?'hunter':'hider';['out','ll','t','fake','team','used','extra','by','traitor'].forEach(f=>up['players/'+k+'/'+f]=null)});
+ if(c.traitor&&ids.length-n>1)up['players/'+mix[n]+'/traitor']=true;
+ up.sonar=null;up.beacons=spots(c.beacons,pos.ll,c.zone||1000);up.missions=spots(c.missions,pos.ll,c.zone||1000);
  ref.update(up);
 }
-function finish(w){ref.child('state').transaction(s=>s==='play'?'end':s);ref.child('winner').set(w)}
+function spots(n,ll,r){
+ return Array.from({length:n},()=>{const a=Math.random()*6.28,d=r*(.2+.6*Math.random());return{ll:[ll[0]+Math.sin(a)*d/111000,ll[1]+Math.cos(a)*d/(111000*Math.cos(ll[0]*Math.PI/180))]}});
+}
+function finish(w){
+ ref.child('state').transaction(v=>v==='play'?'end':undefined,(e,ok)=>{
+  if(!ok)return;
+  ref.child('winner').set(w);
+  if(!room.cfg.board)return;
+  const list=Object.entries(players()),gone=now()-room.start;
+  list.forEach(([k,p])=>{
+   const hid=p.role==='hider'||p.out!=null,win=w==='hiders'?p.role==='hider'&&!p.traitor:p.role==='hunter'||!!p.traitor;
+   ref.child('scores/'+k).transaction(o=>{o=o||{wins:0,catches:0,best:0};o.name=p.name;
+    if(win)o.wins++;o.catches+=list.filter(x=>x[1].by===k).length;
+    if(hid)o.best=Math.max(o.best,Math.floor((p.out!=null?p.out:gone)/60000));return o});
+  });
+ });
+}
+function left_(p,n){return n+(p.extra||0)-(p.used||0)}
+function power(){
+ const p=me(),c=room.cfg,h=p.role==='hunter';
+ if(left_(p,h?c.sonar:c.invis)<1)return toast('Plus de pouvoir disponible');
+ if(now()-room.start<c.head*60000)return toast('Attends la fin de l’avance');
+ ref.child('players/'+uid+'/used').set((p.used||0)+1);
+ if(h)ref.child('sonar').set(now());else{skip=true;toast('Tu seras invisible au prochain radar')}
+}
+function betray(){
+ if(now()-room.start<room.cfg.head*60000)return toast('Attends la fin de l’avance');
+ ref.child('sonar').set(now());ref.child('players/'+uid+'/traitor').set('used');toast('Trahison envoyée');
+}
 function replay(){const up={state:'lobby',winner:null};Object.keys(players()).forEach(k=>up['players/'+k+'/ready']=false);ref.update(up)}
 function caught(auto){
  if(me().role!=='hider'||(!auto&&!confirm('Tu confirmes avoir été attrapé ?')))return;
- ref.child('players/'+uid).update({role:'hunter',out:now()-room.start,fake:null});
+ ref.child('players/'+uid).update({role:'hunter',out:now()-room.start,fake:null,used:null,extra:null,by:nearId});
  toast('Attrapé ! Tu deviens chasseur');buzz();
 }
 function decoy(){
  if(usedDecoy||!pos)return;
- const a=Math.random()*6.28;usedDecoy=true;
- ref.child('players/'+uid+'/fake').set({ll:[pos.ll[0]+Math.sin(a)*.003,pos.ll[1]+Math.cos(a)*.004],t:now()});
- toast('Leurre envoyé');
+ if(now()-room.start<room.cfg.head*60000)return toast('Attends la fin de l’avance');
+ const a=Math.random()*6.28,d=room.cfg.decoy/111000;usedDecoy=true;
+ ref.child('players/'+uid+'/fake').set({ll:[pos.ll[0]+Math.sin(a)*d,pos.ll[1]+Math.cos(a)*d*1.45],until:now()+room.cfg.ping*2000});
+ toast('Leurre posé, visible aux prochains radars');
 }
 function toggleChat(){const c=$('chat');c.style.display=c.style.display==='block'?'none':'block'}
 function sendMsg(){const t=$('msg').value.trim();if(t)ref.child('chat').push(me().name+' : '+t);$('msg').value=''}
@@ -221,7 +264,7 @@ function update(){
  const st=room.state;if(!st)return;
  if(st!==lastState){
   lastState=st;
-  if(st==='play'){usedDecoy=false;lastPing=0;lastSlot=-1;outSince=0;centered=false;lastMsgs=0}
+  if(st==='play'){usedDecoy=false;skip=false;lastSonar=0;nearId=null;lastPing=0;lastSlot=-1;outSince=0;centered=false;lastMsgs=0}
   show(st==='lobby'?'lobby':st==='play'?'game':'end');
  }
  const list=Object.entries(players());
@@ -229,13 +272,14 @@ function update(){
   const c=room.cfg,isHost=host()===uid;
   $('code').textContent=code;
   $('players').innerHTML=list.map(([k,p])=>'<div><span>'+esc(p.name)+(k===host()?' (chef)':'')+'</span><span>'+(p.ready?'Prêt':'En attente')+'</span></div>').join('');
-  $('info').textContent=c.time+' min, '+c.hunters+' chasseur(s). '+(c.start==='auto'?'Départ automatique quand tous sont prêts.':'Le chef lance la partie.');
+  $('info').textContent=c.time+' min, '+(c.infect?1:c.hunters)+' chasseur(s). '+(c.start==='auto'?'Départ automatique quand tous sont prêts.':'Le chef lance la partie.');
   $('readyBtn').textContent=me().ready?'Je ne suis plus prêt':'Je suis prêt';
   $('startBtn').style.display=isHost&&c.start==='chef'?'block':'none';
  }
  if(st==='end'){
   $('winner').textContent=room.winner==='hiders'?'Les fugitifs gagnent':'Les chasseurs gagnent';
-  $('results').innerHTML=list.map(([k,p])=>'<p>'+esc(p.name)+' : '+(p.out!=null?'attrapé après '+Math.floor(p.out/60000)+' min':p.role==='hider'?'jamais attrapé':'chasseur')+'</p>').join('');
+  const board=c_=>c_&&c_.board&&room.scores?'<h2>Palmarès</h2>'+Object.values(room.scores).sort((a,b)=>b.wins-a.wins||b.catches-a.catches).map(o=>'<p>'+esc(o.name)+' : '+o.wins+' victoire(s), '+o.catches+' capture(s), survie max '+o.best+' min</p>').join(''):'';
+  $('results').innerHTML=list.map(([k,p])=>'<p>'+esc(p.name)+' : '+(p.out!=null?'attrapé après '+Math.floor(p.out/60000)+' min':p.role==='hider'?'jamais attrapé':'chasseur')+(p.traitor?' (traître)':'')+'</p>').join('')+board(room.cfg);
  }
  const msgs=Object.values(room.chat||{});
  $('log').innerHTML=msgs.map(m=>'<div>'+esc(m)+'</div>').join('');
@@ -255,47 +299,64 @@ function tick(){
  if(!p.role)return;
  const hunter=p.role==='hunter';
  $('game').classList.toggle('hunter',hunter);
- $('roleTxt').textContent=hunter?'Chasseur':'Fugitif';
+ $('roleTxt').textContent=hunter?'Chasseur':p.traitor?'Traître':'Fugitif';
  const s=Math.max(0,Math.floor((hunting?left:head-gone)/1000));
  $('clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
- const free=list.filter(([k,q])=>q.role==='hider').length;
+ const free=list.filter(([k,q])=>q.role==='hider'&&!q.traitor).length;
  $('status').textContent=hunting?free+' fugitif(s) libre(s)':hunter?'Attends, ils se cachent':'Cours te cacher';
  $('bCaught').style.display=!hunter&&hunting?'block':'none';
  $('bDecoy').style.display=!hunter&&c.decoy&&!usedDecoy?'block':'none';
+ const uses=hunter?c.sonar:c.invis,bp=$('bPower');
+ bp.style.display=uses||p.extra?'block':'none';bp.textContent=(hunter?'Sonar (':'Invisible (')+Math.max(0,left_(p,uses))+')';
+ $('bTraitor').style.display=!hunter&&p.traitor===true?'block':'none';
  $('bChat').style.display=c.chat?'block':'none';
  if(!free)return finish('hunters');
  if(left<=0)return finish('hiders');
-  const slot=hunting?Math.floor((gone-head)/(c.ping*1000)):-1;
- if(pos&&hunter&&t-lastPing>=3000){lastPing=t;mine.update({ll:pos.ll,t})}
- if(pos&&!hunter&&c.mates&&t-lastPing>=3000){lastPing=t;mine.child('team').set({ll:pos.ll,t})}
- if(slot>=0&&slot!==lastSlot&&(pos||hunter)){
-  lastSlot=slot;if(!hunter)mine.update({ll:pos.ll,t});
-  toast(hunter?'Radar actualisé':'Radar : ta position est révélée');buzz();
+  const iv=c.final&&left<=c.final*60000?Math.max(10,Math.round(c.ping/3)):c.ping;
+ const slot=hunting?iv+'/'+Math.floor((gone-head)/(iv*1000)):-1;
+ if(slot!==-1&&slot!==lastSlot&&(pos||hunter)){
+  lastSlot=slot;
+  if(!hunter){if(skip){skip=false;toast('Radar évité')}else{mine.update({ll:pos.ll,t});toast('Radar : ta position est révélée')}}
+  else toast('Radar actualisé');
+  buzz();
+ }
+ if(room.sonar&&room.sonar!==lastSonar&&t-room.sonar<15000&&(pos||hunter)){
+  lastSonar=room.sonar;if(!hunter)mine.update({ll:pos.ll,t});toast('Sonar !');buzz();
  }
  let radius=c.zone;
  if(c.zone&&c.shrink)radius*=1-.7*Math.max(0,Math.min(1,(gone-head)/((c.shrink<0?c.time:c.shrink)*60000)));
  if(zoneL)map.removeLayer(zoneL);
- if(radius)zoneL=L.circle(room.center,{radius,color:'#ffc83d',fill:false,weight:3}).addTo(map);
+ let mid=room.center;
+ if(mid&&c.move&&c.zone){const a=(room.start%628)/100,d=c.zone*.5*Math.max(0,Math.min(1,(gone-head)/(c.time*60000)))/111000;mid=[mid[0]+Math.sin(a)*d,mid[1]+Math.cos(a)*d*1.45]}
+ if(radius)zoneL=L.circle(mid,{radius,color:'#ffc83d',fill:false,weight:3}).addTo(map);
  layers.forEach(l=>map.removeLayer(l));layers=[];
  const dot=(ll,color,label)=>layers.push(L.circleMarker(ll,{radius:10,color:'#fff',weight:2,fillColor:color,fillOpacity:1}).bindTooltip(esc(label),{permanent:true}).addTo(map));
- let near=Infinity;
+ let near=Infinity;nearId=null;
  list.forEach(([k,q])=>{
   if(k===uid)return;
-  if(q.role==='hunter'&&q.ll&&t-q.t<20000){dot(q.ll,'#ff6a2b',q.name);if(pos)near=Math.min(near,map.distance(pos.ll,q.ll))}
+  if(q.role==='hunter'&&q.ll&&t-q.t<20000){dot(q.ll,'#ff6a2b',q.name);if(pos){const d=map.distance(pos.ll,q.ll);if(d<near){near=d;nearId=d<100?k:null}}}
   if(!hunter&&c.mates&&q.role==='hider'&&q.team&&t-q.team.t<20000)dot(q.team.ll,'#3fd8d0',q.name);
   if(hunter&&q.role==='hider'){
    if(q.ll)dot(q.ll,'#3fd8d0',q.name+' ('+Math.round((t-q.t)/1000)+' s)');
-   if(q.fake&&t-q.fake.t<c.ping*2000)dot(q.fake.ll,'#3fd8d0',q.name);
+   if(q.ll&&q.fake&&t<q.fake.until)dot(q.fake.ll,'#3fd8d0',q.name+' ('+Math.round((t-q.t)/1000)+' s)');
   }
  });
+ const beacons=Object.entries(room.beacons||{}),missions=Object.entries(room.missions||{});
+ beacons.forEach(([i,b])=>{if(!b.used)dot(b.ll,'#ffc83d','Balise')});
+ missions.forEach(([i,m])=>{if(!m.done)dot(m.ll,'#b26bff','Mission')});
+ if(missions.length&&missions.every(x=>x[1].done))return finish('hiders');
  if(!pos)return;
+ if(hunting&&pos.acc<30){
+  beacons.forEach(([i,b])=>{if(!b.used&&map.distance(pos.ll,b.ll)<25)ref.child('beacons/'+i+'/used').transaction(u=>u?undefined:uid,(e,ok)=>{if(ok){mine.child('extra').transaction(x=>(x||0)+1);toast('Balise : un pouvoir en plus !');buzz()}})});
+  if(!hunter&&!p.traitor)missions.forEach(([i,m])=>{if(!m.done&&map.distance(pos.ll,m.ll)<25){ref.child('missions/'+i+'/done').set(true);toast('Mission validée !');buzz()}});
+ }
  if(!self)self=L.marker(pos.ll,{zIndexOffset:1000,icon:L.divIcon({className:'',iconSize:[44,44],iconAnchor:[22,22],html:'<svg class="arrow" viewBox="0 0 44 44"><path d="M22 2 37 40 22 31 7 40Z" fill="#2b7bff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>'})}).addTo(map);
  self.setLatLng(pos.ll);arrow();if(follow)map.panTo(pos.ll);
  if(!centered){centered=true;center()}
  if(!hunter&&hunting){
   if(c.dist&&near<=c.dist&&pos.acc<30)caught(true);
   else if(c.prox&&near<150&&t-warned>15000){warned=t;toast('Un chasseur est proche !');buzz()}
-  if(radius&&map.distance(pos.ll,room.center)>radius){
+  if(radius&&map.distance(pos.ll,mid)>radius){
    if(!outSince)outSince=t;
    if(t-warned>8000){warned=t;toast('Tu es hors de la zone !');buzz()}
    if(c.out&&t-outSince>30000)caught(true);
