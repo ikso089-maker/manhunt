@@ -116,7 +116,7 @@ const RULES=[
 ['move','Zone mouvante',false],['board','Palmarès',false]];
 let uid=localStorage.mhId||(localStorage.mhId=Math.random().toString(36).slice(2,10));
 let ref,code,room={},pos=null,watch,offset=0,lastPing=0,outSince=0,usedDecoy=false,warned=0,layers=[],zoneL,centered=false,view='home';
-let cfg={};RULES.forEach(r=>cfg[r[0]]=r[2]);
+let cfg={};RULES.filter(r=>r[0]!=='_').forEach(r=>cfg[r[0]]=r[2]);
 db.ref('.info/serverTimeOffset').on('value',s=>offset=s.val()||0);
 const now=()=>Date.now()+offset;
 const players=()=>room.players||{};
